@@ -274,6 +274,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->whereNumber('id')
         ->name('pos.index');
 
+    Route::delete('inventory/products/{product}', [InventoryController::class, 'destroyProduct'])->name('inventory.destroy-product');
     Route::post('inventory/set-real-stock', [InventoryController::class, 'setRealStock'])->name('inventory.set-real-stock');
 });
 

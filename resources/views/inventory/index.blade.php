@@ -258,7 +258,18 @@
                                                     title="Editar Datos del Artículo">
                                                 <i class="fa-solid fa-pen-to-square"></i>
                                             </button>
-
+                                            {{-- BOTÓN DAR DE BAJA (EXCLUSIVO ADMINISTRADOR ROL 1) --}}
+                                            @if($userRoleType === 1)
+                                                <form action="{{ route('inventory.destroy-product', $p->id) }}" method="POST" class="d-inline"
+                                                    onsubmit="return confirm('¿Dar de baja el artículo «{{ addslashes($p->name) }}»?\n\nDejará de aparecer en inventario y punto de venta, pero su historial de ventas pasadas se conservará.');">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                        <button type="submit" class="btn btn-sm btn-outline-danger rounded-circle" title="Dar de baja del catálogo">
+                                                            <i class="fa-solid fa-trash"></i>
+                                                        </button>
+                                                </form>
+                                            @endif
+                                                    
                                     </div>
                                 </td>
                             </tr>

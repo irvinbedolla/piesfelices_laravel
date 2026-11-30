@@ -271,7 +271,18 @@
                                                     title="Editar Datos del Artículo">
                                                 <i class="fa-solid fa-pen-to-square"></i>
                                             </button>
-
+                                            
+                                            <?php if($userRoleType === 1): ?>
+                                                <form action="<?php echo e(route('inventory.destroy-product', $p->id)); ?>" method="POST" class="d-inline"
+                                                    onsubmit="return confirm('¿Dar de baja el artículo «<?php echo e(addslashes($p->name)); ?>»?\n\nDejará de aparecer en inventario y punto de venta, pero su historial de ventas pasadas se conservará.');">
+                                                    <?php echo csrf_field(); ?>
+                                                    <?php echo method_field('DELETE'); ?>
+                                                        <button type="submit" class="btn btn-sm btn-outline-danger rounded-circle" title="Dar de baja del catálogo">
+                                                            <i class="fa-solid fa-trash"></i>
+                                                        </button>
+                                                </form>
+                                            <?php endif; ?>
+                                                    
                                     </div>
                                 </td>
                             </tr>

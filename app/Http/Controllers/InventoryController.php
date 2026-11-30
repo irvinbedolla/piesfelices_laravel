@@ -88,17 +88,23 @@ class InventoryController extends Controller
         // Paginación nativa manteniendo los parámetros de la URL
         $products = $query->paginate($perPage)->withQueryString();
 
-        // Arreglo para el buscador de traspasos
-        $productsJson = $products->getCollection()->map(function ($p) use ($matrixBranch) {
-            return [
-                'id'      => $p->id,
-                'name'    => $p->name ?? '',
-                'barcode' => $p->barcode ?? '',
-                'type'    => $p->type ?? 'GENERAL',
-                'model'   => $p->model ?? '',
-                'stock'   => $p->getStockInBranch($matrixBranch->id ?? 1)
-            ];
-        });
+        $matrixId = $matrixBranch->id ?? 1;
+        $productsJson = Product::select('products.id', 'products.name', 'products.barcode', 'products.type', 'products.model', 'branch_product.stock_current as matrix_stock')
+            ->join('branch_product', 'products.id', '=', 'branch_product.product_id')
+            ->where('branch_product.branch_id', $matrixId)
+            ->where('branch_product.stock_current', '>', 0)
+            ->orderBy('products.name', 'asc')
+            ->get()
+            ->map(function ($p) {
+                return [
+                    'id'      => $p->id,
+                    'name'    => $p->name ?? '',
+                    'barcode' => $p->barcode ?? '',
+                    'type'    => $p->type ?? 'GENERAL',
+                    'model'   => $p->model ?? '',
+                    'stock'   => (int) $p->matrix_stock,
+                ];
+            });
 
         // -------------------------------------------------------------
         // 7. MÉTRICAS FINANCIERAS Y STOCK (EXCLUSIVO ADMINISTRADOR)
@@ -756,6 +762,58 @@ class InventoryController extends Controller
             return redirect()->back()->with('success', 'Cantidad real actualizada correctamente.');
         } catch (\Exception $e) {
             return redirect()->back()->with('error', 'Error al actualizar cantidad: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Dar de baja lógica un producto del catálogo (Exclusivo Administrador)
+     */
+    public function destroyProduct(Product $product)
+    {
+        $user = Auth::user();
+        $userType = (int) ($user->role_id ?? $user->tipo_seccion ?? $user->type ?? 2);
+
+        if ($userType !== 1) {
+            return redirect()->back()->with('error', 'Solo el Administrador puede dar de baja artículos del catálogo.');
+        }
+
+        try {
+            DB::transaction(function () use ($product, $user) {
+                $pivots = DB::table('branch_product')
+                    ->where('product_id', $product->id)
+                    ->where('stock_current', '>', 0)
+                    ->get();
+
+                foreach ($pivots as $pivot) {
+                    InventoryMovement::create([
+                        'product_id'     => $product->id,
+                        'user_id'        => $user->id,
+                        'branch_id'      => $pivot->branch_id,
+                        'type'           => 'SALIDA',
+                        'quantity'       => $pivot->stock_current,
+                        'previous_stock' => $pivot->stock_current,
+                        'new_stock'      => 0,
+                        'reference'      => 'Baja de producto en catálogo',
+                        'notes'          => 'Artículo dado de baja por administrador',
+                    ]);
+                }
+
+                // Poner en 0 las existencias en todas las sucursales
+                DB::table('branch_product')
+                    ->where('product_id', $product->id)
+                    ->update(['stock_current' => 0, 'updated_at' => now()]);
+
+                // Desactivar y aplicar SoftDelete (conserva el ID para ventas históricas)
+                $product->update([
+                    'status'        => false,
+                    'stock_current' => 0,
+                ]);
+                $product->delete();
+            });
+
+            return redirect()->back()->with('success', "El artículo \"{$product->name}\" fue dado de baja correctamente.");
+        } catch (\Exception $e) {
+            return redirect()->back()->with('error', 'Error al dar de baja el artículo: ' . $e->getMessage());
         }
     }
 }
