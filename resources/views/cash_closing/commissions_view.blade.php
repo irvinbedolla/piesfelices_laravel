@@ -24,7 +24,7 @@
                     {{-- Botón Enviar por WhatsApp --}}
                     @php
                         $pdfUrl = route('cash-closing.commissions-pdf', ['usuario' => $userId, 'fecha1' => $fecha1, 'fecha2' => $fecha2, 'sucursal' => $sucursal]);
-                        $mensajeWS = "Hola *{$employeeName}*, te compartimos tu reporte de comisiones del período *{$fecha1} al {$fecha2}*.\n\n*Total a pagar:* $" . number_format($totalComisiones, 2) .;
+                        $mensajeWS = "Hola *{$employeeName}*, te compartimos tu reporte de comisiones del período *{$fecha1} al {$fecha2}*.\n\n*Total a pagar:* $" . number_format($totalComisiones, 2);
                         $urlWhatsApp = "https://api.whatsapp.com/send?phone=" . ($employeePhoneClean ? '52' . $employeePhoneClean : '') . "&text=" . urlencode($mensajeWS);
                     @endphp
 

@@ -1393,7 +1393,7 @@
                         if (invoiceFieldsContainer) invoiceFieldsContainer.classList.remove('d-none');
                         
                         if (invoiceNumberInput && !invoiceNumberInput.value) {
-                            fetch("{{ url('pos') }}/" + saleId + "/next-invoice")
+                            fetch(`{{ url('pos') }}/${saleId}/next-invoice?branch=${encodeURIComponent(currentBranch)}`)
                                 .then(res => res.json())
                                 .then(data => {
                                     if (data && data.success && data.next_invoice) {

@@ -433,6 +433,9 @@ class PosController extends Controller
 
                     $fields['venta_idempleado'] = $newSellerId;
                     $fields['venta_sucursal']   = $newBranchName;
+                    if ($sale->venta_sucursal !== $newBranchName) {
+                        $fields['numero_factura'] = null;
+                    }
                 }
             }
 

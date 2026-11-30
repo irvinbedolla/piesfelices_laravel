@@ -219,7 +219,7 @@
                                 </td>
                                 <td class="text-end">
                                     <div class="d-flex justify-content-end gap-1">
-                                        @if(date('Y-m-d') === '2026-11-26')
+                                        @if($userRoleType === 1)
                                             <button type="button"
                                                     class="btn btn-sm btn-warning text-dark rounded-pill px-2 py-1 fw-semibold open-real-stock-modal"
                                                     data-id="{{ $p->id }}"
@@ -563,11 +563,15 @@
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">Tipo de Movimiento (*)</label>
                                 <select name="type" class="form-select rounded-3" required>
-                                    {{-- Tipo 1 y 3 pueden agregar stock general --}}
+                                    {{-- Tipo 1 y 3 pueden agregar stock en la sucursal seleccionada --}}
                                     @if(in_array($userRoleType, [1, 3]))
-                                        <option value="ENTRADA">Agregar a Inventario General</option>
+                                        <option value="ENTRADA">Agregar Stock a esta Sucursal</option>
                                     @endif
-                                    <option value="DEVOLUCION">Devolver a Inventario General</option>
+
+                                    {{-- Devolver a Matriz solo aplica cuando estás en una sucursal secundaria --}}
+                                    @if($selectedBranchId != ($matrixBranch?->id ?? 1))
+                                        <option value="DEVOLUCION">Devolver a Matriz ({{ $matrixBranch?->name ?? 'Podofarma' }})</option>
+                                    @endif
                                 </select>
                             </div>
                             <div class="col-md-6">
@@ -859,7 +863,7 @@
     </div>
 
 
-    @if(date('Y-m-d') === '2026-11-26')
+    @if($userRoleType === 1)
         <!-- MODAL TEMPORAL: EDITAR CANTIDAD REAL -->
         <div class="modal fade" id="realStockModal" tabindex="-1" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered modal-sm">

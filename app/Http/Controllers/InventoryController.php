@@ -323,7 +323,61 @@ class InventoryController extends Controller
     }
 
     /**
-     * Historial Kárdex de Movimientos con Paginación Dinámica
+     * Consulta compartida de Movimientos con filtros de sucursal, fechas y búsqueda
+     */
+    private function buildMovementsQuery(Request $request)
+    {
+        $user = Auth::user();
+        $userType = (int) ($user->role_id ?? $user->tipo_seccion ?? $user->type ?? 2);
+
+        $query = InventoryMovement::with([
+            'product' => fn($q) => $q->withTrashed(),
+            'user',
+            'branch',
+            'destinationBranch',
+        ]);
+
+        // Tipo 2 queda restringido a su sucursal; Tipo 1 y 3 pueden filtrar o ver todas
+        $branchId = ($userType === 2 && $user->branch_id)
+            ? $user->branch_id
+            : $request->get('branch_id');
+
+        if (!empty($branchId)) {
+            $query->where(function ($q) use ($branchId) {
+                $q->where('branch_id', $branchId)
+                  ->orWhere('destination_branch_id', $branchId);
+            });
+        }
+
+        if ($request->filled('fecha_inicio')) {
+            $query->whereDate('created_at', '>=', $request->fecha_inicio);
+        }
+
+        if ($request->filled('fecha_fin')) {
+            $query->whereDate('created_at', '<=', $request->fecha_fin);
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('type', 'like', "%{$search}%")
+                  ->orWhere('reference', 'like', "%{$search}%")
+                  ->orWhere('notes', 'like', "%{$search}%")
+                  ->orWhereHas('product', function ($p) use ($search) {
+                      $p->withTrashed()
+                        ->where(function ($sub) use ($search) {
+                            $sub->where('name', 'like', "%{$search}%")
+                                ->orWhere('barcode', 'like', "%{$search}%");
+                        });
+                  });
+            });
+        }
+
+        return [$query, $branchId, $userType];
+    }
+
+    /**
+     * Historial Kárdex de Movimientos con Filtros de Sucursal, Fechas y Paginación Dinámica
      */
     public function movements(Request $request)
     {
@@ -331,27 +385,46 @@ class InventoryController extends Controller
         $sortBy    = $request->get('sort_by', 'created_at');
         $sortOrder = $request->get('sort_order', 'desc');
 
-        $query = InventoryMovement::with(['product', 'user', 'branch', 'destinationBranch']);
+        [$query, $selectedBranchId, $userType] = $this->buildMovementsQuery($request);
 
-        // Buscador global en Kárdex
-        if ($request->filled('search')) {
-            $search = trim($request->search);
-            $query->where(function ($q) use ($search) {
-                $q->where('type', 'like', "%{$search}%")
-                ->orWhere('reference', 'like', "%{$search}%")
-                ->orWhere('notes', 'like', "%{$search}%")
-                ->orWhereHas('product', function ($p) use ($search) {
-                    $p->where('name', 'like', "%{$search}%")
-                        ->orWhere('barcode', 'like', "%{$search}%");
-                });
-            });
-        }
+        $branches    = Branch::where('status', true)->orderBy('name')->get();
+        $fechaInicio = $request->get('fecha_inicio', '');
+        $fechaFin    = $request->get('fecha_fin', '');
 
         $movements = $query->orderBy($sortBy, $sortOrder)
-                        ->paginate($perPage)
-                        ->withQueryString();
+                           ->paginate($perPage)
+                           ->withQueryString();
 
-        return view('inventory.movements', compact('movements', 'perPage', 'sortBy', 'sortOrder'));
+        return view('inventory.movements', compact(
+            'movements', 'branches', 'selectedBranchId',
+            'fechaInicio', 'fechaFin', 'userType',
+            'perPage', 'sortBy', 'sortOrder'
+        ));
+    }
+
+    /**
+     * Generar Reporte PDF de Movimientos según los filtros activos
+     */
+    public function exportMovementsPdf(Request $request)
+    {
+        $sortBy    = $request->get('sort_by', 'created_at');
+        $sortOrder = $request->get('sort_order', 'desc');
+
+        [$query, $selectedBranchId] = $this->buildMovementsQuery($request);
+
+        $movements   = $query->orderBy($sortBy, $sortOrder)->get();
+        $branchName  = $selectedBranchId
+            ? (Branch::find($selectedBranchId)?->name ?? 'Sucursal #' . $selectedBranchId)
+            : 'TODAS LAS SUCURSALES';
+        $fechaInicio = $request->get('fecha_inicio');
+        $fechaFin    = $request->get('fecha_fin');
+        $search      = $request->get('search');
+
+        $pdf = Pdf::loadView('inventory.movements_pdf', compact(
+            'movements', 'branchName', 'fechaInicio', 'fechaFin', 'search'
+        ))->setPaper('a4', 'landscape');
+
+        return $pdf->stream('movimientos_inventario_' . date('Y-m-d_Hi') . '.pdf');
     }
 
     /**
@@ -455,6 +528,7 @@ class InventoryController extends Controller
         return $this->transfer($request);
     }
 
+
     /**
      * Registrar Ajuste/Entrada/Salida/Devolución de stock en la sucursal seleccionada
      */
@@ -477,28 +551,98 @@ class InventoryController extends Controller
 
         try {
             DB::transaction(function () use ($request) {
-                $productId = $request->product_id;
-                $branchId  = $request->branch_id;
-                $quantity  = (int) $request->quantity;
+                $productId    = (int) $request->product_id;
+                $branchId     = (int) $request->branch_id;
+                $quantity     = (int) $request->quantity;
+                $matrixBranch = Branch::getMatrixBranch();
+                $matrixId     = $matrixBranch?->id ?? 1;
 
-                // 1. Consultar registro de inventario en la sucursal
+                // CASO ESPECIAL: DEVOLUCIÓN DESDE SUCURSAL HACIA MATRIZ (PODOFARMA)
+                if ($request->type === 'DEVOLUCION') {
+                    if ($branchId === $matrixId) {
+                        throw new \Exception("Ya te encuentras en la Sucursal Matriz ({$matrixBranch->name}). Selecciona la sucursal de origen para devolver mercancía.");
+                    }
+
+                    // 1. Verificar y descontar de la sucursal origen
+                    $originPivot = DB::table('branch_product')
+                        ->where('product_id', $productId)
+                        ->where('branch_id', $branchId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    $originPrevStock = $originPivot ? (int) $originPivot->stock_current : 0;
+
+                    if ($originPrevStock < $quantity) {
+                        throw new \Exception("Stock insuficiente en la sucursal para devolver. Disponible: {$originPrevStock}");
+                    }
+
+                    $originNewStock = $originPrevStock - $quantity;
+                    DB::table('branch_product')
+                        ->where('product_id', $productId)
+                        ->where('branch_id', $branchId)
+                        ->update(['stock_current' => $originNewStock, 'updated_at' => now()]);
+
+                    // 2. Sumar a la Matriz (Podofarma)
+                    $matrixPivot = DB::table('branch_product')
+                        ->where('product_id', $productId)
+                        ->where('branch_id', $matrixId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    $matrixPrevStock = $matrixPivot ? (int) $matrixPivot->stock_current : 0;
+                    $matrixNewStock  = $matrixPrevStock + $quantity;
+
+                    if ($matrixPivot) {
+                        DB::table('branch_product')
+                            ->where('product_id', $productId)
+                            ->where('branch_id', $matrixId)
+                            ->update(['stock_current' => $matrixNewStock, 'updated_at' => now()]);
+                    } else {
+                        DB::table('branch_product')->insert([
+                            'product_id'    => $productId,
+                            'branch_id'     => $matrixId,
+                            'stock_current' => $matrixNewStock,
+                            'stock_min'     => 1,
+                            'created_at'    => now(),
+                            'updated_at'    => now(),
+                        ]);
+                    }
+
+                    // 3. Registrar en Kárdex
+                    $originName = Branch::find($branchId)?->name ?? 'Sucursal';
+                    InventoryMovement::create([
+                        'product_id'            => $productId,
+                        'user_id'               => Auth::id(),
+                        'branch_id'             => $branchId,
+                        'destination_branch_id' => $matrixId,
+                        'type'                  => 'DEVOLUCION',
+                        'quantity'              => $quantity,
+                        'previous_stock'        => $originPrevStock,
+                        'new_stock'             => $originNewStock,
+                        'reference'             => $request->reference ?? "Devolución de {$originName} a {$matrixBranch->name}",
+                        'notes'                 => $request->notes,
+                    ]);
+
+                    return;
+                }
+
+                // RESTO DE MOVIMIENTOS (ENTRADA, SALIDA, AJUSTE)
                 $pivot = DB::table('branch_product')
                     ->where('product_id', $productId)
                     ->where('branch_id', $branchId)
                     ->lockForUpdate()
                     ->first();
 
-                $previousStock = $pivot ? $pivot->stock_current : 0;
+                $previousStock = $pivot ? (int) $pivot->stock_current : 0;
 
                 if (in_array($request->type, ['SALIDA', 'AJUSTE']) && $quantity > $previousStock) {
                     throw new \Exception("Stock insuficiente en la sucursal. Disponible: {$previousStock}");
                 }
 
-                $newStock = in_array($request->type, ['ENTRADA', 'DEVOLUCION'])
+                $newStock = ($request->type === 'ENTRADA')
                     ? $previousStock + $quantity
                     : $previousStock - $quantity;
 
-                // 2. Actualizar o crear fila en la tabla pivote branch_product
                 if ($pivot) {
                     DB::table('branch_product')
                         ->where('product_id', $productId)
@@ -515,7 +659,6 @@ class InventoryController extends Controller
                     ]);
                 }
 
-                // 3. Registrar Movimiento en Kárdex
                 InventoryMovement::create([
                     'product_id'     => $productId,
                     'user_id'        => Auth::id(),
@@ -693,10 +836,6 @@ class InventoryController extends Controller
      */
     public function setRealStock(Request $request)
     {
-        if (date('Y-m-d') !== '2026-11-26') {
-            return redirect()->back()->with('error', 'La edición directa de inventario físico ya no está habilitada.');
-        }
-
         $request->validate([
             'product_id' => 'required|exists:products,id',
             'branch_id'  => 'required|exists:branches,id',

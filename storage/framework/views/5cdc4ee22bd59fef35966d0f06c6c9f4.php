@@ -232,7 +232,7 @@
                                 </td>
                                 <td class="text-end">
                                     <div class="d-flex justify-content-end gap-1">
-                                        <?php if(date('Y-m-d') === '2026-11-26'): ?>
+                                        <?php if($userRoleType === 1): ?>
                                             <button type="button"
                                                     class="btn btn-sm btn-warning text-dark rounded-pill px-2 py-1 fw-semibold open-real-stock-modal"
                                                     data-id="<?php echo e($p->id); ?>"
@@ -582,9 +582,13 @@
                                 <select name="type" class="form-select rounded-3" required>
                                     
                                     <?php if(in_array($userRoleType, [1, 3])): ?>
-                                        <option value="ENTRADA">Agregar a Inventario General</option>
+                                        <option value="ENTRADA">Agregar Stock a esta Sucursal</option>
                                     <?php endif; ?>
-                                    <option value="DEVOLUCION">Devolver a Inventario General</option>
+
+                                    
+                                    <?php if($selectedBranchId != ($matrixBranch?->id ?? 1)): ?>
+                                        <option value="DEVOLUCION">Devolver a Matriz (<?php echo e($matrixBranch?->name ?? 'Podofarma'); ?>)</option>
+                                    <?php endif; ?>
                                 </select>
                             </div>
                             <div class="col-md-6">
@@ -878,7 +882,7 @@
     </div>
 
 
-    <?php if(date('Y-m-d') === '2026-11-26'): ?>
+    <?php if($userRoleType === 1): ?>
         <!-- MODAL TEMPORAL: EDITAR CANTIDAD REAL -->
         <div class="modal fade" id="realStockModal" tabindex="-1" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered modal-sm">

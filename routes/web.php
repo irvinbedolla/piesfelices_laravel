@@ -276,6 +276,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::delete('inventory/products/{product}', [InventoryController::class, 'destroyProduct'])->name('inventory.destroy-product');
     Route::post('inventory/set-real-stock', [InventoryController::class, 'setRealStock'])->name('inventory.set-real-stock');
+
+    Route::get('inventory/movements/pdf', [InventoryController::class, 'exportMovementsPdf'])->name('inventory.movements.pdf');
 });
 
 require __DIR__.'/auth.php';
